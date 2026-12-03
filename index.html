@@ -133,6 +133,7 @@
     <div class="tierRank" id="rRank"></div>
     <div class="tierName" id="rTier"></div>
     <div class="quip" id="rQuip"></div>
+    <div class="sub" id="rStats"></div>
     <div class="vs" id="rVs"></div>
     <div class="card ladder" id="ladder"></div>
     <button id="btnShare">CHALLENGE A FRIEND</button>
@@ -148,28 +149,30 @@
   // ---------- Tiers (lowest -> highest). min = minimum score 0..1 ----------
   const TIERS = [
     { name: 'Yamcha',             min: 0.00, c1: '#9aa4b2', c2: '#4b5563', quip: 'Face-down in a crater. Classic.' },
-    { name: 'Chiaotzu',           min: 0.10, c1: '#f5d0e6', c2: '#c084fc', quip: 'Brave little guy. Not a screamer.' },
-    { name: 'Krillin',            min: 0.25, c1: '#ffd9a8', c2: '#f97316', quip: "Strongest human. Volume stuck on 4." },
-    { name: 'Tien',               min: 0.35, c1: '#fde68a', c2: '#d97706', quip: 'Three eyes, one decent set of lungs.' },
-    { name: 'Piccolo',            min: 0.45, c1: '#bbf7d0', c2: '#16a34a', quip: 'Namekian-grade. The neighbours heard that.' },
-    { name: 'Frieza',             min: 0.53, c1: '#f0abfc', c2: '#a21caf', quip: "Final form energy. Polite until it wasn't." },
-    { name: 'Vegeta',             min: 0.61, c1: '#93c5fd', c2: '#2563eb', quip: 'Prince-level pride. Still not number one.' },
-    { name: 'Goku (Super Saiyan)',min: 0.70, c1: '#fff3a0', c2: '#f59e0b', quip: 'Golden. Hair status: UP.' },
-    { name: 'Gohan (SSJ2)',       min: 0.80, c1: '#fef9c3', c2: '#eab308', quip: 'Lightning crackling. Cell is nervous.' },
-    { name: 'Goku (SSJ3)',        min: 0.87, c1: '#fffbe6', c2: '#ffb000', quip: 'No eyebrows. Earthquakes reported.' },
-    { name: 'Broly',              min: 0.94, c1: '#d9ffb3', c2: '#22c55e', quip: 'LEGENDARY. Your mic is filing a complaint.' },
+    { name: 'Chiaotzu',           min: 0.25, c1: '#f5d0e6', c2: '#c084fc', quip: 'Brave little guy. Not a screamer.' },
+    { name: 'Krillin',            min: 0.38, c1: '#ffd9a8', c2: '#f97316', quip: "Strongest human. Volume stuck on 4." },
+    { name: 'Tien',               min: 0.45, c1: '#fde68a', c2: '#d97706', quip: 'Three eyes, one decent set of lungs.' },
+    { name: 'Piccolo',            min: 0.52, c1: '#bbf7d0', c2: '#16a34a', quip: 'Namekian-grade. The neighbours heard that.' },
+    { name: 'Frieza',             min: 0.58, c1: '#f0abfc', c2: '#a21caf', quip: "Final form energy. Polite until it wasn't." },
+    { name: 'Vegeta',             min: 0.64, c1: '#93c5fd', c2: '#2563eb', quip: 'Prince-level pride. Still not number one.' },
+    { name: 'Goku (Super Saiyan)',min: 0.69, c1: '#fff3a0', c2: '#f59e0b', quip: 'Golden. Hair status: UP.' },
+    { name: 'Gohan (SSJ2)',       min: 0.74, c1: '#fef9c3', c2: '#eab308', quip: 'Lightning crackling. Cell is nervous.' },
+    { name: 'Goku (SSJ3)',        min: 0.84, c1: '#fffbe6', c2: '#ffb000', quip: 'No eyebrows. Earthquakes reported.' },
+    { name: 'Broly',              min: 0.92, c1: '#d9ffb3', c2: '#22c55e', quip: 'LEGENDARY. Your mic is filing a complaint.' },
   ];
   const tierFor = s => { let t = TIERS[0], i = 0; TIERS.forEach((x, k) => { if (s >= x.min) { t = x; i = k; } }); return { t, i }; };
-  const scoreToPower = s => Math.round(500 * Math.pow(10, s * 4));   // 0 -> 500, 0.5 -> 50k, 1 -> 5,000,000
-  const powerToScore = p => Math.log10(Math.max(p, 500) / 500) / 4;
+  const scoreToPower = s => Math.round(100 * Math.pow(10, s * 5));   // 0 -> 100, 0.4 -> 10k, 1 -> 10,000,000
+  const powerToScore = p => Math.log10(Math.max(p, 100) / 100) / 5;
   const fmt = n => n.toLocaleString('en-US');
 
   // ---------- Config ----------
   const CALIBRATE_MS = 2000, COUNTDOWN = 3, SCREAM_MS = 10000;
   const HI_DB = -6;          // dBFS that counts as "maxed out"
   const LO_DB = -55;         // fixed bottom of the scale (same for every room)
-  const NOISY_ROOM_DB = -45; // warn above this
-  const DEAD_ZONE = 0.25;    // raw score below this counts as nothing
+  const NOISY_ROOM_DB = -35; // warn above this
+  const SCORE_LO_DB = -24;   // loudest-quarter average at or below this = zero power (talking)
+  const SCORE_HI_DB = -7;    // at or above this = max loudness
+  const SUSTAIN_DB = -33;    // counts as 'still screaming'
 
   // ---------- DOM ----------
   const $ = id => document.getElementById(id);
@@ -254,7 +257,7 @@
 
   // ---------- Run ----------
   const sleep = ms => new Promise(r => setTimeout(r, ms));
-  let running = false;
+  let running = false, lastStats = null;
 
   async function run() {
     if (running) return;
@@ -304,7 +307,7 @@
     // 3. Scream
     $('status').textContent = 'GO! POWER UP!';
     $('coreTxt').textContent = '!';
-    const samples = [];
+    const samples = [], dbs = [];
     let smooth = 0, peak = 0, maxDb = -200;
     const s0 = performance.now();
     await new Promise(res => {
@@ -313,7 +316,7 @@
         const db = readDb();
         if (db > maxDb) maxDb = db;
         const lvl = toLevel(db);
-        samples.push(lvl);
+        samples.push(lvl); dbs.push(db);
         smooth = lvl > smooth ? smooth + (lvl - smooth) * 0.6 : smooth + (lvl - smooth) * 0.12;
         peak = Math.max(peak, smooth);
         renderLevel(smooth, peak);
@@ -325,20 +328,21 @@
     stopMic();
     $('app').classList.remove('shake', 'shakeHard');
 
-    // 4. Score: loudest quarter 30%, time above 45% level 30%, median level 40% (rewards holding it all 10s)
+    // 4. Score = loudness x (30% + 70% x how much of the 10s you kept it up) - needs loud AND long
     const sorted = [...samples].sort((a, b) => b - a);
-    const topN = Math.max(1, Math.floor(sorted.length * 0.25));
-    const loud = sorted.slice(0, topN).reduce((a, b) => a + b, 0) / topN;
-    const sustain = samples.filter(v => v > 0.45).length / Math.max(1, samples.length);
-    const med = sorted[Math.floor(sorted.length / 2)];
-    const raw = Math.min(1, 0.3 * loud + 0.3 * sustain + 0.4 * med);
-    const score = Math.max(0, (raw - DEAD_ZONE) / (1 - DEAD_ZONE)); // talking and below = 0 (Yamcha)
+    const dSorted = [...dbs].sort((a, b) => b - a);
+    const topN = Math.max(1, Math.floor(dSorted.length * 0.25));
+    const loudDb = dSorted.slice(0, topN).reduce((a, b) => a + b, 0) / topN;
+    const loud = Math.min(1, Math.max(0, (loudDb - SCORE_LO_DB) / (SCORE_HI_DB - SCORE_LO_DB)));
+    const sustain = dbs.filter(v => v > SUSTAIN_DB).length / Math.max(1, dbs.length);
+    const score = Math.min(1, loud * (0.3 + 0.7 * sustain));
+    lastStats = { loud, sustain };
     const power = scoreToPower(score);
     const pct = q => sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * q))];
     (window.__smLog = window.__smLog || []).push({
       floorDb: +floor.toFixed(1), lo: +lo.toFixed(1), peakDb: +maxDb.toFixed(1),
       p90Lvl: +pct(0.10).toFixed(3), medLvl: +pct(0.5).toFixed(3),
-      raw: +raw.toFixed(3), loud: +loud.toFixed(3), sustain: +sustain.toFixed(3), score: +score.toFixed(3), power, tier: tierFor(score).t.name
+      loudDb: +loudDb.toFixed(1), loud: +loud.toFixed(3), sustain: +sustain.toFixed(3), score: +score.toFixed(3), power, tier: tierFor(score).t.name
     });
 
     // 5. Scouter animation
@@ -364,6 +368,7 @@
     $('rRank').textContent = `Tier ${i + 1} of ${TIERS.length}`;
     $('rTier').textContent = t.name;
     $('rQuip').textContent = t.quip;
+    $('rStats').textContent = lastStats ? `Loudness ${Math.round(lastStats.loud * 100)}%  ·  Stamina ${Math.round(lastStats.sustain * 100)}%` : '';
 
     const vs = $('rVs'); vs.className = 'vs'; vs.textContent = '';
     if (rival.name && rival.power) {
